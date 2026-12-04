@@ -1,7 +1,10 @@
 import { openPatientTwin, openDisclosure } from './workspaceSupport';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test('full body, organ controls, zoom drill-down, reset, and patient context', async ({ page }) => {
+  // Two viewer initializations and several camera/organ interactions also run
+  // against CPU graphics in CI. Keep individual expectations unchanged.
+  test.setTimeout(90000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/#workspace');
@@ -10,19 +13,18 @@ test('full body, organ controls, zoom drill-down, reset, and patient context', a
   await expect(stage).toHaveAttribute('data-status', 'ready', { timeout: 15000 });
   await expect(stage).toHaveAttribute('data-view', 'body');
   await page.locator('.anatomy').scrollIntoViewIfNeeded();
-  await page.locator('.anatomy').screenshot({ path: '../../docs/screenshots/anatomy_full_body.png' });
+  // Keep interaction checks independent of expensive full-panel image capture.
+  // Playwright still captures screenshots on failure.
   await page.getByRole('button', { name: 'Explore the pancreas', exact: true }).click();
   await expect(stage).toHaveAttribute('data-view', 'pancreas');
   await expect(stage).toHaveAttribute('data-stage', 'detail');
   await expect(page.locator('.twin-organ-detail h3')).toHaveText('Pancreas');
   await expect(page.locator('.twin-organ-detail')).toContainText('does not measure insulin secretion');
-  await page.waitForTimeout(650);
-  await page.locator('.anatomy').screenshot({ path: '../../docs/screenshots/anatomy_pancreas.png' });
   for (const name of ['Liver', 'Digestive tract', 'Skeletal muscle', 'Adipose tissue']) {
     await page.getByRole('navigation', { name: 'Choose an organ or tissue' }).getByRole('button', { name }).click();
     await expect(page.locator('.twin-organ-detail h3')).toHaveText(name);
   }
-  await page.getByRole('button', { name: 'Body overview / reset' }).click();
+  await page.getByRole('button', { name: 'Reset view', exact: true }).click();
   await expect(stage).toHaveAttribute('data-view', 'body');
   await expect(stage).toHaveAttribute('data-stage', 'body');
   await page.getByLabel('Body opacity').focus();
@@ -87,10 +89,11 @@ test('400px touch layout and organ selection', async ({ page }) => {
   await page.getByRole('navigation', { name: 'Choose an organ or tissue' }).getByRole('button', { name: 'Liver' }).click();
   await expect(page.locator('.twin-organ-detail h3')).toHaveText('Liver');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.locator('.anatomy').screenshot({ path: '../../docs/screenshots/anatomy_mobile.png' });
+  await page.locator('.anatomy').screenshot({ path: test.info().outputPath('anatomy_mobile.png') });
 });
 
 test('WebGL failure keeps the organ guide and patient context available', async ({ page }) => {
+  test.setTimeout(75000);
   await page.addInitScript(() => {
     (window as Window & { denyWebGL: boolean }).denyWebGL = true;
     const original = HTMLCanvasElement.prototype.getContext;
@@ -109,9 +112,34 @@ test('WebGL failure keeps the organ guide and patient context available', async 
   await page.getByRole('navigation', { name: 'Choose an organ or tissue' }).getByRole('button', { name: 'Pancreas' }).click();
   await expect(page.locator('.twin-organ-detail h3')).toHaveText('Pancreas');
   await expect(page.getByRole('button', { name: 'Retry 3D view' })).toBeVisible();
-  await page.locator('.anatomy').screenshot({ path: '../../docs/screenshots/anatomy_webgl_fallback.png' });
   await page.evaluate(() => { (window as Window & { denyWebGL: boolean }).denyWebGL = false; });
   await page.getByRole('button', { name: 'Retry 3D view' }).click();
-  await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-status', 'ready');
+  await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-status', 'ready', {timeout:15000});
   await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-view', 'pancreas');
+});
+
+test('open an organ directly from the workspace and inspect it on a phone', async ({page}) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({width:375, height:812});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.goto('/#workspace');
+  await page.getByRole('link', {name:'Open 3D anatomy'}).click();
+  const stage = page.getByTestId('anatomy-stage');
+  await expect(stage).toHaveAttribute('data-status','ready',{timeout:20000});
+  const organs = page.getByLabel('Viewing structure');
+  const isolate = page.getByRole('button', {name:'Isolate structure'});
+  await expect(isolate).toBeDisabled();
+  await organs.selectOption('pancreas');
+  await isolate.click();
+  await expect(isolate).toHaveAttribute('aria-pressed','true');
+  await expect(stage.locator('.twin-view-label')).toHaveText(/Pancreas.*isolated/);
+  await expect(stage.locator('.twin-signal-key')).toHaveCount(0);
+  await organs.selectOption('liver');
+  await expect(stage.locator('.twin-view-label')).toHaveText(/Liver.*isolated/);
+  await expect(page.getByLabel('Body opacity')).toBeDisabled();
+  await page.getByRole('button', {name:'Reset view'}).click();
+  await expect(organs).toHaveValue('body');
+  await expect(isolate).toHaveAttribute('aria-pressed','false');
+  await expect(stage.locator('.twin-signal-key')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
