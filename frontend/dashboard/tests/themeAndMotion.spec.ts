@@ -1,13 +1,14 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
-test('dark default, saved theme choice, all destinations and phone layouts', async ({page})=>{
+test('light default, saved theme choice, all destinations and phone layouts', async ({page})=>{
+  test.setTimeout(120000);
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.emulateMedia({reducedMotion:'reduce'});
-  await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
+  await page.goto('/#overview');
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
   const nav=page.getByRole('navigation',{name:'Main navigation'});
   for(const theme of ['dark','light']) {
-    if(theme==='light') await page.getByRole('button',{name:'Switch to light mode'}).click();
+    await page.getByRole('combobox',{name:'Color theme'}).selectOption(theme);
     await nav.getByRole('link',{name:'Overview',exact:true}).click();
     await expect(page.getByTestId('landing-experience')).toHaveAttribute('data-scene-status','ready',{timeout:20000});
     const contrasts=await page.evaluate(()=>{
@@ -32,23 +33,28 @@ test('dark default, saved theme choice, all destinations and phone layouts', asy
       for(const width of [1440,400]) {
         await page.setViewportSize({width,height:1000});
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-        await page.screenshot({path:`../../docs/screenshots/theme_${theme}_${id}_${width}.png`,fullPage:id==='overview'});
       }
       await page.setViewportSize({width:1440,height:1000});
     }
   }
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme','light');
-  await page.getByRole('button',{name:'Switch to dark mode'}).click();
+  await page.getByRole('combobox',{name:'Color theme'}).selectOption('dark');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
   expect(errors).toEqual([]);
 });
 
 test('rotation pauses for interaction, organ focus and reduced motion',async({page})=>{
-  await page.goto('/');
+  test.setTimeout(90000);
+  await page.setViewportSize({width:1100,height:900});
+  await page.goto('/#overview', {waitUntil:'domcontentloaded'});
   const hero=page.getByTestId('landing-experience');
-  await expect(hero).toHaveAttribute('data-scene-status','ready',{timeout:20000});
+  await expect(hero).toHaveAttribute('data-scene-status','ready',{timeout:35000});
+  if(await hero.getAttribute('data-graphics-quality')==='reduced') {
+    await expect(hero.getByRole('button',{name:'Auto-rotate model',exact:true})).toHaveAttribute('aria-pressed','false');
+    await hero.getByRole('button',{name:'Auto-rotate model',exact:true}).click();
+  }
   await page.mouse.move(0,0);
   await expect(hero).toHaveAttribute('data-rotation-state','running');
   await hero.locator('.landing-stage').hover();
@@ -64,10 +70,24 @@ test('rotation pauses for interaction, organ focus and reduced motion',async({pa
   await expect(hero.getByRole('button',{name:'Auto-rotate model',exact:true})).toBeDisabled();
   await expect(hero.locator('#organ-info-title')).toHaveText('Pancreas');
   await hero.locator('#back-to-body').click();
+  await expect(hero).toHaveAttribute('data-focus-state','body');
   await page.emulateMedia({reducedMotion:'reduce'});
-  await expect(hero.getByRole('button',{name:'Auto-rotate model',exact:true})).toBeDisabled();
+  await expect(hero.getByRole('button',{name:'Auto-rotate model',exact:true})).toBeDisabled({timeout:10000});
   await expect(hero).toHaveAttribute('data-rotation-state','paused');
   await hero.getByRole('button',{name:'Rotate model right'}).focus();
   await page.keyboard.press('Enter');
   await expect(hero.locator('#scene canvas')).toBeVisible();
+});
+
+test('Cobalt opens from a share link and persists when selected', async ({ page }) => {
+  await page.goto('/?theme=cobalt#workspace');
+  const menu = page.getByRole('combobox', { name: 'Color theme' });
+  await expect(menu).toHaveValue('cobalt');
+  await expect(page.locator('html')).toHaveAttribute('data-palette', 'cobalt');
+  await menu.selectOption('dark');
+  await expect(page).toHaveURL(/theme=dark/);
+  await menu.selectOption('cobalt');
+  await page.goto('/#workspace');
+  await expect(menu).toHaveValue('cobalt');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 });

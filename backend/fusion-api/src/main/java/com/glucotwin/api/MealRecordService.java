@@ -21,19 +21,20 @@ public class MealRecordService {
         @NotNull @Pattern(regexp="planned|recorded") String kind,
         @Size(max=80) String sourceSimulationId,
         @Size(min=1,max=20) List<@NotNull @Valid Portion> ingredients) {}
+    private final DemoSession sessions;
     private final TwinRepository entries;
     private final MealSimulationRepository simulations;
     private final ObjectMapper mapper;
     private final FoodCatalog catalog;
-    public MealRecordService(TwinRepository entries,MealSimulationRepository simulations,ObjectMapper mapper, FoodCatalog catalog) {
-        this.catalog=catalog;
+    public MealRecordService(TwinRepository entries,MealSimulationRepository simulations,ObjectMapper mapper, FoodCatalog catalog, DemoSession sessions) {
+        this.catalog=catalog; this.sessions=sessions;
         this.entries=entries;this.simulations=simulations;this.mapper=mapper;
     }
     JsonNode decode(String json) {
         try{return mapper.readTree(json);}catch(Exception e){throw new IllegalStateException("Invalid saved record",e);}
     }
     public List<JsonNode> list(String patientId) {
-        return entries.findByPatientIdAndKindOrderByIdAsc(patientId,"meal").stream()
+        return entries.findByPatientIdAndKindOrderByIdAsc(sessions.storageKey(patientId),"meal").stream()
             .map(r->decode(r.recordJson)).sorted(Comparator.comparing((JsonNode r)->r.path("observedAt").asText()).reversed()).toList();
     }
     public JsonNode get(String patientId,String id) {
@@ -57,7 +58,7 @@ public class MealRecordService {
         if(existing.size()>=5000)throw new IllegalArgumentException("Demo meal record limit reached");
         JsonNode source=null;
         if(request.sourceSimulationId()!=null&&!request.sourceSimulationId().isBlank()) {
-            source=simulations.findByPatientIdOrderByIdDesc(patientId).stream().map(r->decode(r.recordJson))
+            source=simulations.findByPatientIdOrderByIdDesc(sessions.storageKey(patientId)).stream().map(r->decode(r.recordJson))
                 .filter(r->request.sourceSimulationId().equals(r.path("simulationId").asText())).findFirst()
                 .orElseThrow(()->new IllegalArgumentException("Meal simulation not found for this patient"));
             if(!Instant.parse(source.path("baselineAt").asText()).equals(request.observedAt())||!source.path("meal").path("description").asText().strip().equals(request.description().strip()))
@@ -67,7 +68,7 @@ public class MealRecordService {
         if(request.ingredients()!=null) record.set("carbEstimate", mapper.valueToTree(catalog.estimate(request.ingredients(), request.carbsGrams())));
         record.put("createdAt",Instant.now().toString());record.set("request",input);
         if(source!=null){record.set("eventPrediction",source.path("prediction"));record.set("scoredMeal",source.path("meal"));}
-        var row=new TwinEntry();row.patientId=patientId;row.kind="meal";row.recordJson=record.toString();entries.saveAndFlush(row);
+        var row=new TwinEntry();row.patientId=sessions.storageKey(patientId);row.kind="meal";row.recordJson=record.toString();entries.saveAndFlush(row);
         return record;
     }
 }

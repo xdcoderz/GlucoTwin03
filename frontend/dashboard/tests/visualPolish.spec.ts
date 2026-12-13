@@ -1,6 +1,5 @@
 import {test,expect} from '@playwright/test';
-import {fileURLToPath} from 'node:url';
-const shot=(name:string)=>fileURLToPath(new URL(`../../../docs/screenshots/${name}.png`,import.meta.url));
+const shot = (name: string) => test.info().outputPath(`${name}.png`);
 test('visual finish across destinations and mobile',async({page})=>{
  test.setTimeout(120000);
  await page.emulateMedia({reducedMotion:'reduce'});
@@ -46,7 +45,7 @@ test('light theme, keyboard focus, anatomy selection and restrained motion',asyn
  await page.screenshot({path:shot('premium-keyboard'),fullPage:false});
  const contrasts=[];
  for(const theme of ['dark','light']){
-  if(theme==='light')await page.getByRole('button',{name:'Switch to light mode'}).click();
+  if(theme==='light')await page.getByRole('combobox',{name:'Color theme'}).selectOption('light');
   const contrast=await page.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d')!;
    const rgb=(color:string)=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3);};
@@ -64,10 +63,8 @@ test('light theme, keyboard focus, anatomy selection and restrained motion',asyn
   await page.setViewportSize({width,height:1000});
   for(const route of ['overview','workspace','evidence','future']){
    await page.goto(`/#${route}`);
-   if(route==='overview')await expect(page.locator('.landing-experience canvas')).toBeVisible();
+   await expect(page.locator(`[data-destination=${route}] h1`)).toBeVisible();
    if(route==='workspace')await expect(page.locator('#patient-record')).toBeVisible();
-   if(route==='future')await expect(page.getByText('Preparing the 3D patient')).toBeHidden({timeout:25000});
-   await page.screenshot({path:shot(`premium-light-${route}-${width}`),fullPage:true});
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   }
  }

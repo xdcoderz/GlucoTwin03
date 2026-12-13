@@ -6,7 +6,7 @@ export function locationPatient() {
 }
 function read() {
   const hash = window.location.hash.slice(1);
-  const destination: Destination = ['future','validation-roadmap'].includes(hash) ? 'future' : ['evidence','forecast-benchmark','benchmark-case-beat-baseline','benchmark-case-missed-baseline'].includes(hash) ? 'evidence' : ['workspace','patient-week','patient-twin','twin-forecast','phase-one-flow','prediction-section','workflow-section','forecast-followup','review-section','patient-record','meal-context','meal-records','score-step'].includes(hash) ? 'workspace' : 'overview';
+  const destination: Destination = ['future','validation-roadmap'].includes(hash) ? 'future' : ['evidence','forecast-benchmark','benchmark-case-beat-baseline','benchmark-case-missed-baseline'].includes(hash) ? 'evidence' : ['','workspace','patient-context','glucose-timeline','patient-week','patient-twin','twin-forecast','phase-one-flow','prediction-section','workflow-section','forecast-followup','review-section','patient-record','meal-context','meal-records','score-step'].includes(hash) ? 'workspace' : 'overview';
   return { destination, anchor: hash, patient: locationPatient() };
 }
 export function useSiteLocation() {

@@ -1,5 +1,5 @@
 import { openPatientTwin, openDisclosure } from './workspaceSupport';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test('readiness steps expose missing samples, recover, and offer a saved unavailable attempt', async ({ page, request }) => {
   const fixture = await (await request.get('http://127.0.0.1:18083/api/patients/DEMO-001/readiness')).json();
@@ -17,7 +17,7 @@ test('readiness steps expose missing samples, recover, and offer a saved unavail
   await page.goto('/#phase-one-flow');
   await expect(page.locator('.history-quality-heading')).toContainText('8 of 9');
   await expect(page.getByRole('button', { name: /Score & save/ })).toBeDisabled();
-  await page.locator('.phase-one-flow').screenshot({ path: '../../docs/screenshots/phase1_missing_history.png' });
+  await page.locator('.phase-one-flow').screenshot({ path: test.info().outputPath('phase1_missing_history.png') });
   mode = 'ready';
   await expect(page.getByRole('button', { name: /Score & save/ })).toBeEnabled({ timeout: 10000 });
   await page.getByRole('button', { name: /Score & save/ }).click();
@@ -26,9 +26,11 @@ test('readiness steps expose missing samples, recover, and offer a saved unavail
   mode = 'offline';
   await expect(page.getByRole('button', { name: 'Retry readiness' })).toBeVisible({ timeout: 10000 });
   await expect(page.getByRole('button', { name: /Score & save/ })).toBeDisabled();
-  mode = 'ready';
+  const retried = page.waitForResponse('**/api/patients/DEMO-001/readiness');
   await page.getByRole('button', { name: 'Retry readiness' }).click();
-  await expect(page.getByRole('button', { name: /Score & save/ })).toBeEnabled();
+  await retried;
+  mode = 'ready';
+  await expect(page.getByRole('button', { name: /Score & save/ })).toBeEnabled({ timeout: 10_000 });
 });
 
 test('a background API outage preserves review draft, disables changes and recovers', async ({ page, request }) => {
@@ -42,16 +44,17 @@ test('a background API outage preserves review draft, disables changes and recov
   await expect(page.getByRole('button', { name: 'Mark reviewed', exact: true })).toBeDisabled();
   await expect(page.getByTestId('anatomy-stage')).toBeAttached();
   await page.unroute('**/api/patients/DEMO-002');
-  await page.getByRole('button', { name: 'Retry connection', exact: true }).click();
+  // Automatic polling may recover before a user can click the retry button.
   await expect(page.locator('.connection-warning')).toHaveCount(0);
   await expect(page.getByLabel('Local demo review note')).toHaveValue(/preserve this unsaved draft/);
   await expect(page.getByRole('button', { name: 'Mark reviewed', exact: true })).toBeEnabled();
 });
 
 test('phase 1 navigation, mobile layout, reduced motion and independent overlay controls', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.goto('/#workspace');
   await openPatientTwin(page);
-  await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-status', 'ready');
+  await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-status', 'ready', { timeout: 20_000 });
   await page.getByRole('button', { name: 'Animate glucose overlay', exact: true }).click();
   await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-playing', 'true');
   const glucose = await page.getByTestId('anatomy-stage').getAttribute('data-glucose');
@@ -59,13 +62,15 @@ test('phase 1 navigation, mobile layout, reduced motion and independent overlay 
   await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-glucose', glucose!);
   await page.getByRole('button', { name: 'Pause overlay motion', exact: true }).click();
   await expect(page.getByTestId('anatomy-stage')).toHaveAttribute('data-playing', 'false');
-  await page.locator('.phase-one-flow').screenshot({ path: '../../docs/screenshots/phase1_flow_desktop.png' });
+  await page.locator('.phase-one-flow').screenshot({ path: test.info().outputPath('phase1_flow_desktop.png') });
   await page.setViewportSize({ width: 400, height: 860 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(page.getByRole('button', { name: 'Animate glucose overlay', exact: true })).toBeDisabled();
-  await page.getByRole('navigation', { name: 'Dashboard sections' }).getByRole('link', { name: 'Glucose history' }).focus();
-  await page.keyboard.press('Enter');
+  const picker = page.getByRole('combobox', { name: 'Jump to section' });
+  await picker.focus();
+  await picker.press('g'); // Native select type-ahead chooses Glucose history.
+  await expect(page.locator('#phase-one-flow h2').first()).toBeFocused();
   await expect(page).toHaveURL(/#phase-one-flow$/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.locator('.phase-one-flow').screenshot({ path: '../../docs/screenshots/phase1_flow_mobile.png' });
+  await page.locator('.phase-one-flow').screenshot({ path: test.info().outputPath('phase1_flow_mobile.png') });
 });

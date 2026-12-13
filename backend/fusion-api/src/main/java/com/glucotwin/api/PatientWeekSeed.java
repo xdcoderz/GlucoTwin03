@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 
 @Component
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name="glucotwin.public-demo.enabled", havingValue="false", matchIfMissing=true)
 public class PatientWeekSeed implements ApplicationRunner {
     private final ObjectMapper mapper;
     private final CgmReadingRepository readings;

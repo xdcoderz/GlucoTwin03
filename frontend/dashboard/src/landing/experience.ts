@@ -53,7 +53,7 @@ app.innerHTML = `
             <div><h3>Diabetes connection</h3><p id="organ-info-diabetes"></p></div>
             <div><h3>Why it’s in GlucoTwin</h3><p id="organ-info-project"></p></div>
           </div>
-          <footer class="organ-info-footer"><span>Educational anatomy · organ function is not measured.</span><a id="organ-info-source" target="_blank" rel="noreferrer">Biology reference · NIDDK</a></footer>
+          <footer class="organ-info-footer"><span>Educational anatomy · <a href="/models/ATTRIBUTION.md" target="_blank" rel="noreferrer">Model credits</a></span><a id="organ-info-source" target="_blank" rel="noreferrer">Biology reference · NIDDK</a></footer>
         </section>
         <p id="organ-focus-status" class="sr-only" role="status" aria-live="polite"></p>
         <div class="scene-tools" aria-label="Model and visual controls">
@@ -202,6 +202,7 @@ let hoveredMesh: THREE.Mesh | null = null;
 
 // Three.js Instances
 let renderer: THREE.WebGLRenderer;
+let softwareGraphics = false;
 let controls: OrbitControls;
 const host = $('#scene');
 const scene = new THREE.Scene();
@@ -212,6 +213,7 @@ const reticleGroup = new THREE.Group();
 
 const groupMeshes = new Map<OrganId, THREE.Mesh[]>();
 const shellMeshes: THREE.Mesh[] = [];
+let landmarkMaterial: THREE.MeshStandardMaterial | undefined;
 const targets = new Map<OrganId, THREE.Vector3>();
 const pickables: THREE.Mesh[] = [];
 
@@ -241,7 +243,19 @@ function createScene() {
       alpha: true,
       powerPreference: 'high-performance'
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const gl = renderer.getContext();
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererName = String(gl.getParameter(debug ? debug.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    softwareGraphics = /swiftshader|llvmpipe|software rasterizer/i.test(rendererName);
+    if (softwareGraphics) {
+      // Keep CPU graphics interactive: movement is opt-in, not a permanent load.
+      autoRotation = false;
+      particleMotion = false;
+      syncRotation();
+      $('#motion-toggle').setAttribute('aria-checked', 'false');
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, softwareGraphics ? .5 : 2));
+    app.dataset.graphicsQuality = softwareGraphics ? 'reduced' : 'standard';
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -249,7 +263,7 @@ function createScene() {
     host.appendChild(renderer.domElement);
 
     controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+    controls.enableDamping = !softwareGraphics;
     controls.dampingFactor = 0.06;
     controls.enablePan = false;
     controls.enableZoom = false;
@@ -511,7 +525,8 @@ function updateReticlePosition(id: OrganId) {
   if (id === 'body') {
     gsap.to([reticleInnerRing.material, reticleOuterPulse.material], {
       opacity: 0,
-      duration: 0.4,
+      duration: reducedMotion || softwareGraphics ? 0 : 0.4,
+      onUpdate: () => { needsRender = true; },
       onComplete: () => {
         reticleGroup.visible = false;
       }
@@ -532,7 +547,7 @@ function updateReticlePosition(id: OrganId) {
   gsap.fromTo(
     [reticleInnerRing.material, reticleOuterPulse.material],
     { opacity: 0 },
-    { opacity: 0.75, duration: 0.6, ease: 'power2.out' }
+    { opacity: 0.75, duration: reducedMotion || softwareGraphics ? 0 : 0.6, ease: 'power2.out', onUpdate: () => { needsRender = true; } }
   );
 }
 
@@ -571,6 +586,13 @@ function loadAnatomy() {
         if (Array.isArray(mesh.material)) return;
 
         const mat = mesh.material as THREE.MeshStandardMaterial;
+        if (mesh.name === 'bone_landmarks') {
+          landmarkMaterial = mat;
+          mat.transparent = true;
+          mat.depthWrite = false;
+          mesh.renderOrder = 1;
+          return;
+        }
         mat.metalness = 0.05;
         mat.transparent = true;
         mat.depthWrite = true;
@@ -775,7 +797,10 @@ function updateSpatialHotspots() {
 // Organ Material State Transitions (Active vs Ghosting)
 function applyOrganMaterials(animate = true) {
   if (!loaded) return;
-  const duration = reducedMotion || !animate ? 0 : 0.7;
+  const duration = reducedMotion || softwareGraphics || !animate ? 0 : 0.7;
+  if (landmarkMaterial) {
+    gsap.to(landmarkMaterial, { opacity: selected === 'body' ? .46 : .09, duration, overwrite: true });
+  }
 
   for (const [id, meshes] of groupMeshes) {
     const isFocused = selected === 'body' || id === selected;
@@ -809,11 +834,11 @@ function applyBodyGlow() {
   app.dataset.bodyTone=shown?bodyGlow.tone:'off';
   app.dataset.bodyGlow=shown?bodyGlow.color:'#000000';
   $('#body-glow-label').textContent=overlayVisible?bodyGlow.label:'Body glow off · natural tissue colors';
-  bodyAura?.set(bodyGlow,shown,reducedMotion);
+  bodyAura?.set(bodyGlow,shown,reducedMotion || softwareGraphics);
 }
 
 function overviewDistance() {
-  return Math.max(2.05,.46/(Math.tan(THREE.MathUtils.degToRad(16))*Math.max(.4,camera.aspect)));
+  return Math.max(2.32,.46/(Math.tan(THREE.MathUtils.degToRad(16))*Math.max(.4,camera.aspect)));
 }
 
 // Select Organ with Cinematic 3/4 Camera Angles
@@ -867,22 +892,30 @@ function selectOrgan(id: OrganId, animate = true, focusDetails = false) {
     gsap.killTweensOf(camera.position);
     controls.enabled = false;
 
-    const duration = animate && !reducedMotion ? 1 : 0;
+    const duration = animate && !reducedMotion && !softwareGraphics ? 1 : 0;
 
-    cameraTween = gsap.timeline({
-      defaults: { duration, ease: 'power3.inOut' },
-      onComplete: () => {
-        controls.enabled = true;
-        controls.target.copy(target);
-        controls.update();
-        finishOrganFocus();
-        if(focusDetails) $('#organ-info-title').focus({preventScroll:true});
-      }
-    });
-
-    cameraTween
-      .to(camera.position, { x: camPos.x, y: camPos.y, z: camPos.z }, 0)
-      .to(controls.target, { x: target.x, y: target.y, z: target.z }, 0);
+    if (duration === 0) {
+      camera.position.copy(camPos);
+      controls.target.copy(target);
+      controls.enabled = true;
+      controls.update();
+      finishOrganFocus();
+      if (focusDetails && id !== 'body') $('#organ-info-title').focus({ preventScroll: true });
+    } else {
+      cameraTween = gsap.timeline({
+        defaults: { duration, ease: 'power3.inOut' },
+        onComplete: () => {
+          controls.enabled = true;
+          controls.target.copy(target);
+          controls.update();
+          finishOrganFocus();
+          if (focusDetails && id !== 'body') $('#organ-info-title').focus({ preventScroll: true });
+        }
+      });
+      cameraTween
+        .to(camera.position, { x: camPos.x, y: camPos.y, z: camPos.z }, 0)
+        .to(controls.target, { x: target.x, y: target.y, z: target.z }, 0);
+    }
   }
 
   if (!loaded) finishOrganFocus();
@@ -895,6 +928,9 @@ function finishOrganFocus() {
   needsRender = true;
   app.dataset.focusState = selected === 'body' ? 'body' : 'ready';
   syncRotation();
+  // Landmarks depend on the camera, not on finishing an expensive GPU draw.
+  camera.updateMatrixWorld(true);
+  updateSpatialHotspots();
   $('#organ-info-bar').hidden = selected === 'body';
   $('#organ-focus-status').textContent = selected === 'body' ? 'Whole-body view.' : `${organs[selected].name} focused. Organ information is available below the model.`;
 }
@@ -975,7 +1011,7 @@ function render() {
   if (disposed) return;
   frameId = requestAnimationFrame(render);
   const now = performance.now();
-  if (now - lastRenderedAt < 1000 / 30) return;
+  if (now - lastRenderedAt < 1000 / (softwareGraphics ? 20 : 30)) return;
   lastRenderedAt = now;
   timer.update();
   const delta = Math.min(timer.getDelta(), 0.08);
@@ -991,7 +1027,7 @@ function render() {
   controls.autoRotate = autoRotation && selected === 'body' && !pointerInsideStage && !reducedMotion && app.dataset.focusState !== 'moving';
   app.dataset.rotationState = controls.autoRotate ? 'running' : 'paused';
   controls.update(delta);
-  if (reducedMotion && !needsRender) return;
+  if ((reducedMotion || softwareGraphics) && !needsRender && !controls.autoRotate && !particleMotion) return;
 
   if (loaded) {
     animationTime += delta;
@@ -1032,11 +1068,13 @@ function render() {
       });
     }
 
-    // Update 3D Projected Screen Hotspots
-    updateSpatialHotspots();
   }
 
   renderer.render(scene, camera);
+  app.dataset.renderCount = String(Number(app.dataset.renderCount || 0) + 1);
+  // Rendering updates camera matrices. In reduced motion there may be no next
+  // frame, so project landmarks only after the final camera transform is valid.
+  if (loaded) updateSpatialHotspots();
   needsRender = false;
 }
 
